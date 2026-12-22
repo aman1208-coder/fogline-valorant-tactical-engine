@@ -4,8 +4,18 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.grid_parser import build_synthetic_round, parse_real_round
-from app.schemas import DataMode, RoundState, SmokeConfig
+from app.schemas import (
+    DataMode,
+    DeceptionSimulateRequest,
+    DeceptionSimulateResponse,
+    RoundState,
+    SmokeConfig,
+    TimelineEvaluateRequest,
+    TimelineEvaluateResponse,
+)
 from app.smoke_config import get_smoke_configs
+from app.suspicion import simulate_deception
+from app.visibility import evaluate_timeline
 
 app = FastAPI(title="FogLine Tactical Engine API")
 
@@ -48,3 +58,18 @@ def get_round(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/timeline/evaluate", response_model=TimelineEvaluateResponse)
+def timeline_evaluate(req: TimelineEvaluateRequest) -> TimelineEvaluateResponse:
+    if req.entry_end_sec <= req.entry_start_sec:
+        raise HTTPException(
+            status_code=422,
+            detail="entry_end_sec must be greater than entry_start_sec.",
+        )
+    return evaluate_timeline(req)
+
+
+@app.post("/api/deception/simulate", response_model=DeceptionSimulateResponse)
+def deception_simulate(req: DeceptionSimulateRequest) -> DeceptionSimulateResponse:
+    return simulate_deception(req)

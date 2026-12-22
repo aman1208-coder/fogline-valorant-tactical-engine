@@ -1,6 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import DeceptionPanel from "./components/DeceptionPanel";
+import GapTimeline from "./components/GapTimeline";
 import TacticalCanvas, { getSmokeStatus } from "./components/TacticalCanvas";
-import type { DataMode, ManualSmoke, RoundState, SmokeConfig, Vec2 } from "./types";
+import type {
+  DataMode,
+  DeceptionSimulateResponse,
+  DecoyCue,
+  ManualSmoke,
+  RoundState,
+  SmokeConfig,
+  TimelineEvaluateResponse,
+  Vec2,
+} from "./types";
 
 const MAX_TIME_SEC = 35;
 
@@ -9,14 +20,25 @@ export default function App() {
   const [round, setRound] = useState<RoundState | null>(null);
   const [smokeConfigs, setSmokeConfigs] = useState<Record<string, SmokeConfig>>({});
   const [selectedAgentKey, setSelectedAgentKey] = useState<string>("omen");
-  const [castTime, setCastTime] = useState<number>(6);
-  const [manualSmoke, setManualSmoke] = useState<ManualSmoke | null>(null);
+  const [castTime, setCastTime] = useState<number>(2.5);
+  const [manualSmokes, setManualSmokes] = useState<ManualSmoke[]>([]);
+  const [entryStart, setEntryStart] = useState<number>(14);
+  const [entryEnd, setEntryEnd] = useState<number>(20);
+  const [timelineEval, setTimelineEval] = useState<TimelineEvaluateResponse | null>(null);
+
+  const [fakeSmokeEnabled, setFakeSmokeEnabled] = useState<boolean>(true);
+  const [fakeSmokeTime, setFakeSmokeTime] = useState<number>(10);
+  const [tau, setTau] = useState<number>(1.0);
+  const [decayLambda, setDecayLambda] = useState<number>(0.12);
+  const [deceptionSim, setDeceptionSim] = useState<DeceptionSimulateResponse | null>(null);
+
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
   const lastFrameRef = useRef<number | null>(null);
+  const smokeCounterRef = useRef<number>(1);
 
   useEffect(() => {
     let active = true;
@@ -79,6 +101,23 @@ export default function App() {
     };
   }, [mode]);
 
+  // Seed 1 default Market smoke on first synthetic load so the gap timeline is immediately informative.
+  useEffect(() => {
+    if (!smokeConfigs.omen || smokeCounterRef.current > 1) return;
+    setManualSmokes([
+      {
+        id: "manual-smoke-1",
+        label: "Manual Estimate",
+        agent: smokeConfigs.omen.agent,
+        cast_time_sec: 2.5,
+        duration_sec: smokeConfigs.omen.duration_sec,
+        position: { x: 552, y: 470, nx: 0.552, ny: 0.47 },
+        is_manual_estimate: true,
+      },
+    ]);
+    smokeCounterRef.current = 2;
+  }, [smokeConfigs]);
+
   useEffect(() => {
     if (!isPlaying) {
       lastFrameRef.current = null;
@@ -104,34 +143,109 @@ export default function App() {
     return () => cancelAnimationFrame(rafId);
   }, [isPlaying]);
 
+  // Phase 2: evaluate vectorized visibility & gap timeline whenever round, smokes, or crossing window changes.
+  useEffect(() => {
+    if (!round || entryEnd <= entryStart) return;
+    let active = true;
+    fetch("/api/timeline/evaluate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        round_state: round,
+        manual_smokes: manualSmokes,
+        entry_start_sec: entryStart,
+        entry_end_sec: entryEnd,
+        step_sec: 0.5,
+      }),
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json() as Promise<TimelineEvaluateResponse>;
+      })
+      .then((data) => {
+        if (active) setTimelineEval(data);
+      })
+      .catch((err) => {
+        if (active) setError(`Timeline evaluation failed: ${String(err)}`);
+      });
+    return () => {
+      active = false;
+    };
+  }, [round, manualSmokes, entryStart, entryEnd]);
+
+  // Phase 2: simulate two-sided site suspicion S_A(t), S_B(t) and rotation triggers.
+  useEffect(() => {
+    if (!round) return;
+    let active = true;
+    const decoyCues: DecoyCue[] = fakeSmokeEnabled
+      ? [
+          {
+            t_sec: fakeSmokeTime,
+            site: "A",
+            cue_type: "ability",
+            ability: "dark-cover",
+            weight: 1.15,
+            label: "Fake Smoke (Manual Estimate)",
+          },
+        ]
+      : [];
+
+    fetch("/api/deception/simulate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        round_state: round,
+        decoy_cues: decoyCues,
+        decay_lambda: decayLambda,
+        tau,
+        step_sec: 0.5,
+      }),
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json() as Promise<DeceptionSimulateResponse>;
+      })
+      .then((data) => {
+        if (active) setDeceptionSim(data);
+      })
+      .catch((err) => {
+        if (active) setError(`Deception simulation failed: ${String(err)}`);
+      });
+    return () => {
+      active = false;
+    };
+  }, [round, fakeSmokeEnabled, fakeSmokeTime, tau, decayLambda]);
+
   const activeSmokeConfig = smokeConfigs[selectedAgentKey];
 
-  // Keep the placed manual smoke synchronized with agent duration and cast time edits.
-  useEffect(() => {
-    if (!manualSmoke || !activeSmokeConfig) return;
-    setManualSmoke((prev) =>
-      prev
-        ? {
-            ...prev,
-            agent: activeSmokeConfig.agent,
-            duration_sec: activeSmokeConfig.duration_sec,
-            cast_time_sec: castTime,
-          }
-        : null
-    );
-  }, [selectedAgentKey, castTime, activeSmokeConfig]);
+  const smokeRadiusPxById = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const s of timelineEval?.smokes ?? []) {
+      map[s.id] = s.radius_px;
+    }
+    return map;
+  }, [timelineEval]);
 
   const handlePlaceSmoke = (position: Vec2) => {
     if (!activeSmokeConfig) return;
-    setManualSmoke({
-      id: "manual-smoke-1",
-      label: "Manual Estimate",
-      agent: activeSmokeConfig.agent,
-      cast_time_sec: castTime,
-      duration_sec: activeSmokeConfig.duration_sec,
-      position,
-      is_manual_estimate: true,
-    });
+    const id = `manual-smoke-${smokeCounterRef.current++}`;
+    setManualSmokes((prev) => [
+      ...prev,
+      {
+        id,
+        label: "Manual Estimate",
+        agent: activeSmokeConfig.agent,
+        cast_time_sec: castTime,
+        duration_sec: activeSmokeConfig.duration_sec,
+        position,
+        is_manual_estimate: true,
+      },
+    ]);
+  };
+
+  const handleScrub = (t: number) => {
+    setIsPlaying(false);
+    setCurrentTime(Math.max(0, Math.min(MAX_TIME_SEC, t)));
   };
 
   const pastEvents = round
@@ -142,7 +256,6 @@ export default function App() {
   const dtSinceEvent = latestEvent
     ? Math.max(0, currentTime - latestEvent.t_sec)
     : 0;
-  const smokeInfo = manualSmoke ? getSmokeStatus(manualSmoke, currentTime) : null;
 
   const badgeLabel =
     round?.data_mode === "real_local" ? "REAL LOCAL" : "SYNTHETIC DEMO";
@@ -155,7 +268,7 @@ export default function App() {
         <div className="brand">
           <h1>FOGLINE</h1>
           <span className="subtitle">
-            Defender Event-Time Uncertainty · Dec 30 Vertical Slice
+            v4 MVP · Visibility Gaps &amp; Observable Site Suspicion
           </span>
         </div>
 
@@ -189,13 +302,14 @@ export default function App() {
               <strong>{round ? round.map_name : "Loading map..."}</strong>
               {round && ` · ${round.defender_team}`}
             </span>
-            <span>Click anywhere on the map to place 1 Manual Estimate smoke</span>
+            <span>Click anywhere on the map to add a Manual Estimate smoke</span>
           </div>
           <div className="canvas-frame">
             <TacticalCanvas
               round={round}
               currentTime={currentTime}
-              manualSmoke={manualSmoke}
+              manualSmokes={manualSmokes}
+              smokeRadiusPxById={smokeRadiusPxById}
               onPlaceSmoke={handlePlaceSmoke}
             />
           </div>
@@ -205,7 +319,9 @@ export default function App() {
           <section className="card">
             <div className="card-title-row">
               <h2>Defender Telemetry</h2>
-              <span className="pill">{loading ? "LOADING" : `${round?.events.length ?? 0} EVENTS`}</span>
+              <span className="pill">
+                {loading ? "LOADING" : `${round?.events.length ?? 0} EVENTS`}
+              </span>
             </div>
             <div className="kv-grid">
               <div className="kv">
@@ -227,29 +343,21 @@ export default function App() {
             </div>
             <p className="note-text">
               Last event:{" "}
-              <strong>{latestEvent ? latestEvent.detail : "None"}</strong>.{" "}
-              Zero footstep/sound assumptions — uncertainty circle expands
-              between sparse observable events only.
+              <strong>{latestEvent ? latestEvent.detail : "None"}</strong>. Zero
+              footstep/sound assumptions — uncertainty circle expands between
+              sparse observable events only.
             </p>
           </section>
 
           <section className="card">
             <div className="card-title-row">
-              <h2>Manual Smoke (Manual Estimate)</h2>
-              <span
-                className={`pill ${smokeInfo ? smokeInfo.status : ""}`}
-              >
-                {smokeInfo
-                  ? smokeInfo.status === "active"
-                    ? `ACTIVE · ${smokeInfo.remaining.toFixed(1)}s`
-                    : smokeInfo.status.toUpperCase()
-                  : "NOT PLACED"}
-              </span>
+              <h2>Manual Smokes (Manual Estimate)</h2>
+              <span className="pill">{manualSmokes.length} PLACED</span>
             </div>
 
             <div className="form-row">
               <label htmlFor="smoke-agent-select">
-                Controller Agent (from /api/smokes/config)
+                Agent for Next Smoke (/api/smokes/config)
               </label>
               <select
                 id="smoke-agent-select"
@@ -274,7 +382,7 @@ export default function App() {
             )}
 
             <div className="form-row">
-              <label htmlFor="cast-time-range">Cast Time (0–35s)</label>
+              <label htmlFor="cast-time-range">Cast Time for Next Smoke (0–35s)</label>
               <div className="inline-inputs">
                 <input
                   id="cast-time-range"
@@ -311,12 +419,73 @@ export default function App() {
               <button
                 type="button"
                 className="btn"
-                disabled={!manualSmoke}
-                onClick={() => setManualSmoke(null)}
+                disabled={manualSmokes.length === 0}
+                onClick={() => setManualSmokes([])}
               >
-                Clear Smoke
+                Clear All
               </button>
             </div>
+
+            {manualSmokes.length > 0 && (
+              <div className="smoke-list">
+                {manualSmokes.map((smoke, idx) => {
+                  const st = getSmokeStatus(smoke, currentTime);
+                  return (
+                    <div key={smoke.id} className="smoke-item">
+                      <div className="smoke-item-meta">
+                        <strong>
+                          #{idx + 1} {smoke.agent}
+                        </strong>
+                        <span className={`pill ${st.status}`}>
+                          {st.status === "active"
+                            ? `${st.remaining.toFixed(1)}s`
+                            : st.status.toUpperCase()}
+                        </span>
+                      </div>
+                      <div className="smoke-item-controls">
+                        <label className="compact-num">
+                          Cast
+                          <input
+                            type="number"
+                            min={0}
+                            max={MAX_TIME_SEC}
+                            step={0.5}
+                            value={smoke.cast_time_sec}
+                            onChange={(e) => {
+                              const nextVal = Math.max(
+                                0,
+                                Math.min(MAX_TIME_SEC, Number(e.target.value) || 0)
+                              );
+                              setManualSmokes((prev) =>
+                                prev.map((s) =>
+                                  s.id === smoke.id
+                                    ? { ...s, cast_time_sec: nextVal }
+                                    : s
+                                )
+                              );
+                            }}
+                          />
+                        </label>
+                        <span className="mono note-text">
+                          dur {smoke.duration_sec}s
+                        </span>
+                        <button
+                          type="button"
+                          className="btn tiny"
+                          onClick={() =>
+                            setManualSmokes((prev) =>
+                              prev.filter((s) => s.id !== smoke.id)
+                            )
+                          }
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </section>
 
           <section className="card">
@@ -335,10 +504,7 @@ export default function App() {
                     className={`event-item ${isCurrent ? "current" : ""} ${
                       isFuture ? "future" : ""
                     }`}
-                    onClick={() => {
-                      setIsPlaying(false);
-                      setCurrentTime(ev.t_sec);
-                    }}
+                    onClick={() => handleScrub(ev.t_sec)}
                   >
                     <span className="event-time">{ev.t_sec.toFixed(1)}s</span>
                     <span>
@@ -355,6 +521,34 @@ export default function App() {
           </section>
         </aside>
       </main>
+
+      <section className="phase2-grid">
+        <GapTimeline
+          timeline={timelineEval}
+          currentTime={currentTime}
+          durationSec={MAX_TIME_SEC}
+          entryStart={entryStart}
+          entryEnd={entryEnd}
+          onEntryStartChange={setEntryStart}
+          onEntryEndChange={setEntryEnd}
+          onScrub={handleScrub}
+        />
+
+        <DeceptionPanel
+          simulation={deceptionSim}
+          currentTime={currentTime}
+          durationSec={MAX_TIME_SEC}
+          fakeSmokeEnabled={fakeSmokeEnabled}
+          onToggleFakeSmoke={setFakeSmokeEnabled}
+          fakeSmokeTime={fakeSmokeTime}
+          onFakeSmokeTimeChange={setFakeSmokeTime}
+          tau={tau}
+          onTauChange={setTau}
+          decayLambda={decayLambda}
+          onDecayLambdaChange={setDecayLambda}
+          onScrub={handleScrub}
+        />
+      </section>
 
       <footer className="scrubber-bar">
         <div className="scrubber-top">
@@ -387,22 +581,33 @@ export default function App() {
         </div>
 
         <div className="timeline-track-wrap">
-          {manualSmoke && (
+          {manualSmokes.map((smoke) => (
             <div
+              key={smoke.id}
               className="timeline-smoke-window"
               style={{
-                left: `${(manualSmoke.cast_time_sec / MAX_TIME_SEC) * 100}%`,
+                left: `${(smoke.cast_time_sec / MAX_TIME_SEC) * 100}%`,
                 width: `${
                   (Math.min(
-                    MAX_TIME_SEC - manualSmoke.cast_time_sec,
-                    manualSmoke.duration_sec
+                    MAX_TIME_SEC - smoke.cast_time_sec,
+                    smoke.duration_sec
                   ) /
                     MAX_TIME_SEC) *
                   100
                 }%`,
               }}
             />
-          )}
+          ))}
+          {(timelineEval?.gap_windows ?? []).map((gap, i) => (
+            <div
+              key={`${gap.start_sec}-${i}`}
+              className="timeline-gap-window"
+              style={{
+                left: `${(gap.start_sec / MAX_TIME_SEC) * 100}%`,
+                width: `${(gap.duration_sec / MAX_TIME_SEC) * 100}%`,
+              }}
+            />
+          ))}
           {(round?.events ?? []).map((ev) => (
             <div
               key={ev.event_id}
@@ -419,10 +624,7 @@ export default function App() {
             step={0.1}
             value={currentTime}
             aria-label="Round time scrubber"
-            onChange={(e) => {
-              setIsPlaying(false);
-              setCurrentTime(Number(e.target.value));
-            }}
+            onChange={(e) => handleScrub(Number(e.target.value))}
           />
         </div>
       </footer>

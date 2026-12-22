@@ -4,7 +4,8 @@ import type { DefenderEvent, ManualSmoke, RoundState, Vec2 } from "../types";
 interface TacticalCanvasProps {
   round: RoundState | null;
   currentTime: number;
-  manualSmoke: ManualSmoke | null;
+  manualSmokes: ManualSmoke[];
+  smokeRadiusPxById?: Record<string, number>;
   onPlaceSmoke: (position: Vec2) => void;
 }
 
@@ -33,7 +34,8 @@ export function getSmokeStatus(smoke: ManualSmoke, currentTime: number) {
 export default function TacticalCanvas({
   round,
   currentTime,
-  manualSmoke,
+  manualSmokes,
+  smokeRadiusPxById = {},
   onPlaceSmoke,
 }: TacticalCanvasProps) {
   const isRealLocal = round?.data_mode === "real_local";
@@ -74,8 +76,6 @@ export default function TacticalCanvas({
     });
   };
 
-  const smokeInfo = manualSmoke ? getSmokeStatus(manualSmoke, currentTime) : null;
-
   return (
     <svg
       className="tactical-svg"
@@ -115,29 +115,24 @@ export default function TacticalCanvas({
 
       {/* Original schematic B Sector geometry (B Main / B Site / Market / CT Spawn) */}
       <g opacity={isRealLocal ? 0.16 : 1}>
-        {/* Floor zones */}
-        {/* B Main corridor */}
         <polygon
           points="70,510 340,510 340,650 70,650"
           fill="#101a2a"
           stroke="#26354d"
           strokeWidth="2"
         />
-        {/* B Site arena */}
         <polygon
           points="340,470 720,470 720,830 340,830"
           fill="#0f1b2d"
           stroke="#2f4361"
           strokeWidth="2.5"
         />
-        {/* Market room */}
         <polygon
           points="450,240 670,240 670,470 450,470"
           fill="#111d30"
           stroke="#26354d"
           strokeWidth="2"
         />
-        {/* CT Spawn connector & area */}
         <polygon
           points="670,130 930,130 930,360 720,360 720,470 670,470"
           fill="#101a2a"
@@ -158,32 +153,53 @@ export default function TacticalCanvas({
           strokeWidth="2"
         />
 
+        {/* B Main entry crossing indicator (ray origin at 390, 580) */}
+        <g>
+          <line
+            x1="360"
+            y1="580"
+            x2="420"
+            y2="580"
+            stroke="#38bdf8"
+            strokeWidth="2.5"
+            strokeDasharray="6 4"
+            opacity="0.75"
+          />
+          <polygon points="420,580 410,574 410,586" fill="#38bdf8" opacity="0.85" />
+          <circle cx="390" cy="580" r="4" fill="#38bdf8" opacity="0.9" />
+          <text
+            x="355"
+            y="603"
+            fill="#7dd3fc"
+            fontSize="11"
+            fontWeight="700"
+            fontFamily="ui-monospace, monospace"
+            opacity="0.85"
+          >
+            B MAIN ENTRY
+          </text>
+        </g>
+
         {/* Schematic cover blocks */}
         <rect x="515" y="625" width="52" height="58" rx="4" fill="#1e293b" stroke="#3b4f6e" strokeWidth="2" />
         <rect x="370" y="720" width="66" height="44" rx="4" fill="#1e293b" stroke="#3b4f6e" strokeWidth="2" />
         <rect x="520" y="315" width="44" height="44" rx="4" fill="#1e293b" stroke="#3b4f6e" strokeWidth="2" />
 
-        {/* Wall lines with doorway openings */}
+        {/* Wall lines with doorway openings (synced with backend/app/visibility.py) */}
         <g stroke="#475569" strokeWidth="7" strokeLinecap="square">
-          {/* Outer B Main */}
           <line x1="70" y1="510" x2="340" y2="510" />
           <line x1="70" y1="650" x2="340" y2="650" />
-          {/* Choke B Main -> B Site */}
           <line x1="340" y1="470" x2="340" y2="525" />
           <line x1="340" y1="635" x2="340" y2="830" />
-          {/* B Site outer */}
           <line x1="340" y1="830" x2="720" y2="830" />
           <line x1="720" y1="470" x2="720" y2="830" />
-          {/* Market doorway to B Site */}
           <line x1="340" y1="470" x2="505" y2="470" />
           <line x1="600" y1="470" x2="670" y2="470" />
-          {/* Market walls */}
           <line x1="450" y1="240" x2="450" y2="470" />
           <line x1="450" y1="240" x2="670" y2="240" />
-          {/* Market doorway to CT */}
           <line x1="670" y1="240" x2="670" y2="295" />
           <line x1="670" y1="365" x2="670" y2="470" />
-          {/* CT Spawn */}
+          <line x1="720" y1="360" x2="720" y2="470" />
           <line x1="670" y1="130" x2="930" y2="130" />
           <line x1="930" y1="130" x2="930" y2="360" />
           <line x1="720" y1="360" x2="930" y2="360" />
@@ -204,7 +220,7 @@ export default function TacticalCanvas({
           <rect
             x="24"
             y="24"
-            width="360"
+            width="390"
             height="58"
             rx="8"
             fill="rgba(17, 24, 39, 0.9)"
@@ -299,11 +315,7 @@ export default function TacticalCanvas({
               strokeWidth="3"
             />
           ) : (
-            <g
-              stroke="#f43f5e"
-              strokeWidth="4"
-              strokeLinecap="round"
-            >
+            <g stroke="#f43f5e" strokeWidth="4" strokeLinecap="round">
               <line
                 x1={latestEvent.position.nx * VIEW_SIZE - 10}
                 y1={latestEvent.position.ny * VIEW_SIZE - 10}
@@ -343,82 +355,88 @@ export default function TacticalCanvas({
         </g>
       )}
 
-      {/* Manual smoke estimate */}
-      {manualSmoke && smokeInfo && (
-        <g pointerEvents="none">
-          {smokeInfo.status === "active" && (
-            <>
+      {/* Multiple manually placed smokes ("Manual Estimate") */}
+      {manualSmokes.map((smoke, idx) => {
+        const smokeInfo = getSmokeStatus(smoke, currentTime);
+        const cx = smoke.position.nx * VIEW_SIZE;
+        const cy = smoke.position.ny * VIEW_SIZE;
+        const radius = smokeRadiusPxById[smoke.id] ?? 58;
+        const labelX = Math.min(860, Math.max(140, cx));
+        const labelY = Math.max(28, cy - radius - 14);
+        const text =
+          smokeInfo.status === "active"
+            ? `#${idx + 1} Manual Estimate · ${smoke.agent} (${smokeInfo.remaining.toFixed(1)}s)`
+            : smokeInfo.status === "pending"
+              ? `#${idx + 1} Manual Estimate · @${smoke.cast_time_sec.toFixed(1)}s`
+              : `#${idx + 1} Manual Estimate · Expired`;
+
+        return (
+          <g key={smoke.id} pointerEvents="none">
+            {smokeInfo.status === "active" && (
+              <>
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  r={radius}
+                  fill="url(#smoke-grad)"
+                  stroke="#e2e8f0"
+                  strokeWidth="2.5"
+                />
+                <circle cx={cx} cy={cy} r="4" fill="#f8fafc" />
+              </>
+            )}
+            {smokeInfo.status === "pending" && (
               <circle
-                cx={manualSmoke.position.nx * VIEW_SIZE}
-                cy={manualSmoke.position.ny * VIEW_SIZE}
-                r="58"
-                fill="url(#smoke-grad)"
-                stroke="#e2e8f0"
-                strokeWidth="2.5"
+                cx={cx}
+                cy={cy}
+                r={radius}
+                fill="rgba(245, 158, 11, 0.08)"
+                stroke="#f59e0b"
+                strokeWidth="2"
+                strokeDasharray="8 6"
               />
+            )}
+            {smokeInfo.status === "expired" && (
               <circle
-                cx={manualSmoke.position.nx * VIEW_SIZE}
-                cy={manualSmoke.position.ny * VIEW_SIZE}
-                r="4"
-                fill="#f8fafc"
+                cx={cx}
+                cy={cy}
+                r={radius}
+                fill="none"
+                stroke="#64748b"
+                strokeWidth="2"
+                strokeDasharray="4 6"
+                opacity="0.7"
               />
-            </>
-          )}
-          {smokeInfo.status === "pending" && (
-            <circle
-              cx={manualSmoke.position.nx * VIEW_SIZE}
-              cy={manualSmoke.position.ny * VIEW_SIZE}
-              r="58"
-              fill="rgba(245, 158, 11, 0.08)"
-              stroke="#f59e0b"
-              strokeWidth="2"
-              strokeDasharray="8 6"
+            )}
+            <rect
+              x={labelX - 128}
+              y={labelY - 15}
+              width="256"
+              height="21"
+              rx="4"
+              fill="rgba(10, 15, 24, 0.88)"
+              stroke="rgba(148, 163, 184, 0.45)"
             />
-          )}
-          {smokeInfo.status === "expired" && (
-            <circle
-              cx={manualSmoke.position.nx * VIEW_SIZE}
-              cy={manualSmoke.position.ny * VIEW_SIZE}
-              r="58"
-              fill="none"
-              stroke="#64748b"
-              strokeWidth="2"
-              strokeDasharray="4 6"
-              opacity="0.7"
-            />
-          )}
-          <rect
-            x={Math.min(720, Math.max(12, manualSmoke.position.nx * VIEW_SIZE - 120))}
-            y={Math.max(14, manualSmoke.position.ny * VIEW_SIZE - 86)}
-            width="240"
-            height="22"
-            rx="4"
-            fill="rgba(10, 15, 24, 0.88)"
-            stroke="rgba(148, 163, 184, 0.45)"
-          />
-          <text
-            x={Math.min(840, Math.max(132, manualSmoke.position.nx * VIEW_SIZE))}
-            y={Math.max(29, manualSmoke.position.ny * VIEW_SIZE - 71)}
-            textAnchor="middle"
-            fill={
-              smokeInfo.status === "active"
-                ? "#f8fafc"
-                : smokeInfo.status === "pending"
-                  ? "#fde68a"
-                  : "#94a3b8"
-            }
-            fontSize="12"
-            fontWeight="700"
-            fontFamily="ui-monospace, monospace"
-          >
-            {smokeInfo.status === "active"
-              ? `Manual Estimate · ${manualSmoke.agent} (${smokeInfo.remaining.toFixed(1)}s left)`
-              : smokeInfo.status === "pending"
-                ? `Manual Estimate · Pending @ ${manualSmoke.cast_time_sec.toFixed(1)}s`
-                : "Manual Estimate · Expired"}
-          </text>
-        </g>
-      )}
+            <text
+              x={labelX}
+              y={labelY - 1}
+              textAnchor="middle"
+              fill={
+                smokeInfo.status === "active"
+                  ? "#f8fafc"
+                  : smokeInfo.status === "pending"
+                    ? "#fde68a"
+                    : "#94a3b8"
+              }
+              fontSize="11.5"
+              fontWeight="700"
+              fontFamily="ui-monospace, monospace"
+            >
+              {text}
+            </text>
+          </g>
+        );
+      })}
     </svg>
   );
 }

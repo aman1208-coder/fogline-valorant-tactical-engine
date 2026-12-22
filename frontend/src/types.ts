@@ -86,3 +86,101 @@ export interface RoundState {
   manual_smokes: ManualSmoke[];
   note: string;
 }
+
+export interface EvaluatedSmoke {
+  id: string;
+  label: string;
+  agent: string;
+  t_start: number;
+  t_end: number;
+  duration_sec: number;
+  radius_px: number;
+  cx: number;
+  cy: number;
+  is_fuel_based: boolean;
+  note: string;
+}
+
+export interface VisibilitySample {
+  t_sec: number;
+  in_entry_window: boolean;
+  exposed_angle_deg: number;
+  cover_remaining_s: number;
+  is_gap: boolean;
+}
+
+export interface GapWindow {
+  start_sec: number;
+  end_sec: number;
+  duration_sec: number;
+  max_exposed_angle_deg: number;
+  reason: string;
+}
+
+export interface TimelineEvaluateResponse {
+  data_mode: DataMode;
+  entry_start_sec: number;
+  entry_end_sec: number;
+  step_sec: number;
+  smokes: EvaluatedSmoke[];
+  samples: VisibilitySample[];
+  gap_windows: GapWindow[];
+  total_gap_sec: number;
+  max_exposed_angle_deg: number;
+  crossing_fully_covered: boolean;
+}
+
+export type SiteId = "A" | "B";
+
+export interface DecoyCue {
+  t_sec: number;
+  site: SiteId;
+  cue_type: "ability" | "damage" | "kill" | "bomb";
+  ability: string;
+  weight: number;
+  label: string;
+}
+
+export interface SuspicionPoint {
+  t_sec: number;
+  s_a: number;
+  s_b: number;
+  p_anchor_a: number;
+  p_anchor_b: number;
+  rotation_triggered: boolean;
+  rotation_target: SiteId | null;
+}
+
+export interface RotationTrigger {
+  t_sec: number;
+  site: SiteId;
+  suspicion_value: number;
+  threshold_tau: number;
+}
+
+export interface SuspicionSeries {
+  points: SuspicionPoint[];
+  rotation_triggers: RotationTrigger[];
+}
+
+export interface BeliefDeltaPoint {
+  t_sec: number;
+  delta_s_a: number;
+  delta_s_b: number;
+  delta_p_anchor_a: number;
+  delta_p_anchor_b: number;
+}
+
+export interface DeceptionSimulateResponse {
+  data_mode: DataMode;
+  decay_lambda: number;
+  tau: number;
+  tau_is_assumption: boolean;
+  assumption_note: string;
+  baseline: SuspicionSeries;
+  with_decoy: SuspicionSeries;
+  belief_delta: BeliefDeltaPoint[];
+  max_belief_shift_to_a: number;
+  max_belief_shift_to_b: number;
+  decoy_triggered_rotation: boolean;
+}
