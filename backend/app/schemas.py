@@ -201,3 +201,80 @@ class DeceptionSimulateResponse(BaseModel):
     max_belief_shift_to_a: float
     max_belief_shift_to_b: float
     decoy_triggered_rotation: bool
+
+
+class SplitSummary(BaseModel):
+    train_series_ids: list[str]
+    val_series_ids: list[str]
+    test_series_ids: list[str]
+    train_rounds: int = Field(ge=0)
+    val_rounds: int = Field(ge=0)
+    test_rounds: int = Field(ge=0)
+
+
+class PositionModelMetrics(BaseModel):
+    name: str
+    brier_score: float = Field(ge=0.0)
+    log_loss: float = Field(ge=0.0)
+    top1_coverage: float = Field(ge=0.0, le=1.0)
+    top2_coverage: float = Field(ge=0.0, le=1.0)
+    top1_hits: int = Field(ge=0)
+    top2_hits: int = Field(ge=0)
+    sample_count: int = Field(ge=0)
+
+
+class CheckAResult(BaseModel):
+    zones: list[str]
+    delta_t_range_sec: tuple[float, float]
+    tuned_diffusion_weight: float
+    sample_count: int = Field(ge=0)
+    model: PositionModelMetrics
+    uniform_baseline: PositionModelMetrics
+    spot_frequency_baseline: PositionModelMetrics
+
+
+class PreRegisteredDefinitions(BaseModel):
+    fake_definition: str
+    rotation_definition: str
+    early_utility_window_sec: float = Field(gt=0.0)
+    rotation_delta_t_sec: float = Field(gt=0.0)
+    zone_midline_nx: float
+
+
+class BacktestEvidenceItem(BaseModel):
+    series_id: str
+    game_id: str
+    round_number: int = Field(ge=1)
+    event_time_sec: float = Field(ge=0.0)
+    site: SiteId
+    is_fake: bool
+    actual_rotation: bool
+    predicted_rotation: bool
+    peak_suspicion: float = Field(ge=0.0)
+    outcome: Literal["TP", "FP", "FN", "TN"]
+    summary: str
+
+
+class CheckBResult(BaseModel):
+    definitions: PreRegisteredDefinitions
+    tuned_tau: float = Field(gt=0.0)
+    decay_lambda: float = Field(ge=0.0)
+    sample_count: int = Field(ge=0)
+    fake_round_count: int = Field(ge=0)
+    tp: int = Field(ge=0)
+    fp: int = Field(ge=0)
+    fn: int = Field(ge=0)
+    tn: int = Field(ge=0)
+    precision: float = Field(ge=0.0, le=1.0)
+    recall: float = Field(ge=0.0, le=1.0)
+    base_rate: float = Field(ge=0.0, le=1.0)
+    evidence: list[BacktestEvidenceItem]
+
+
+class BacktestResponse(BaseModel):
+    data_mode: DataMode
+    is_simulation_test: bool
+    disclaimer: str
+    split: SplitSummary
+    check_a: CheckAResult
+    check_b: CheckBResult

@@ -1,12 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import BacktestPanel from "./components/BacktestPanel";
 import DeceptionPanel from "./components/DeceptionPanel";
+import EvidenceDrawer from "./components/EvidenceDrawer";
 import GapTimeline from "./components/GapTimeline";
 import TacticalCanvas, { getSmokeStatus } from "./components/TacticalCanvas";
 import type {
+  BacktestResponse,
   DataMode,
   DeceptionSimulateResponse,
   DecoyCue,
+  EvidenceDrawerState,
+  GapWindow,
   ManualSmoke,
+  RotationTrigger,
   RoundState,
   SmokeConfig,
   TimelineEvaluateResponse,
@@ -36,6 +42,11 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [backtestResult, setBacktestResult] = useState<BacktestResponse | null>(null);
+  const [backtestLoading, setBacktestLoading] = useState<boolean>(false);
+  const [backtestError, setBacktestError] = useState<string | null>(null);
+  const [drawerEvidence, setDrawerEvidence] = useState<EvidenceDrawerState | null>(null);
 
   const lastFrameRef = useRef<number | null>(null);
   const smokeCounterRef = useRef<number>(1);
@@ -69,6 +80,9 @@ export default function App() {
     setLoading(true);
     setError(null);
     setIsPlaying(false);
+    setBacktestResult(null);
+    setBacktestError(null);
+    setDrawerEvidence(null);
 
     const url =
       mode === "real_local"
@@ -246,6 +260,92 @@ export default function App() {
   const handleScrub = (t: number) => {
     setIsPlaying(false);
     setCurrentTime(Math.max(0, Math.min(MAX_TIME_SEC, t)));
+  };
+
+  const handleRunBacktest = () => {
+    setBacktestLoading(true);
+    setBacktestError(null);
+    const url = `/api/backtest/run?mode=${mode}&max_series=15`;
+    fetch(url)
+      .then(async (res) => {
+        if (!res.ok) {
+          const payload = await res.json().catch(() => ({}));
+          throw new Error(payload.detail || `HTTP ${res.status}`);
+        }
+        return res.json() as Promise<BacktestResponse>;
+      })
+      .then((data) => {
+        setBacktestResult(data);
+      })
+      .catch((err) => {
+        setBacktestError(
+          `Backtest failed: ${err instanceof Error ? err.message : String(err)}`
+        );
+      })
+      .finally(() => {
+        setBacktestLoading(false);
+      });
+  };
+
+  const handleInspectGap = (gap: GapWindow) => {
+    if (!round || !timelineEval) return;
+    const gapSamples = timelineEval.samples.filter(
+      (s) => s.t_sec >= gap.start_sec - 1e-6 && s.t_sec < gap.end_sec + 1e-6 && s.is_gap
+    );
+    setDrawerEvidence({
+      title: `Exposed Smoke Gap (${gap.start_sec.toFixed(1)}s–${gap.end_sec.toFixed(1)}s)`,
+      dataMode: round.data_mode,
+      summary: `${gap.reason}. Max exposed Market sightline angle: ${gap.max_exposed_angle_deg.toFixed(1)}°.`,
+      sampleCountLabel: `${gapSamples.length} / ${timelineEval.samples.filter((s) => s.in_entry_window).length} crossing samples exposed`,
+      note: `Round ${round.series_id} / ${round.game_id} #${round.round_number} · Manual Estimate smoke coverage`,
+      rows: gapSamples.map((s, i) => ({
+        id: `gap-${i}-${s.t_sec}`,
+        tag: "EXPOSED",
+        roundRef: `${round.series_id} · R${round.round_number}`,
+        timestampSec: s.t_sec,
+        detail: `Exposed angle ${s.exposed_angle_deg.toFixed(1)}° · cover remaining ${s.cover_remaining_s.toFixed(1)}s`,
+        tone: "crimson",
+        scrubbable: true,
+      })),
+    });
+  };
+
+  const handleInspectTrigger = (trigger: RotationTrigger) => {
+    if (!round || !deceptionSim) return;
+    const nearbyEvents = round.events.filter(
+      (ev) => ev.t_sec <= trigger.t_sec + 1e-6
+    );
+    setDrawerEvidence({
+      title: `Rotation Triggered → Site ${trigger.site}`,
+      dataMode: round.data_mode,
+      summary: `S_${trigger.site}(t) reached ${trigger.suspicion_value.toFixed(2)}, exceeding adjustable threshold τ = ${trigger.threshold_tau.toFixed(2)}.`,
+      sampleCountLabel: `${nearbyEvents.length} / ${round.events.length} observable events prior to trigger`,
+      note: deceptionSim.assumption_note,
+      rows: [
+        ...(fakeSmokeEnabled
+          ? [
+              {
+                id: "decoy-cue-row",
+                tag: "DECOY",
+                roundRef: `${round.series_id} · R${round.round_number}`,
+                timestampSec: fakeSmokeTime,
+                detail: "Fake Smoke on Site A (Manual Estimate, w=1.15)",
+                tone: "amber" as const,
+                scrubbable: true,
+              },
+            ]
+          : []),
+        ...nearbyEvents.map((ev) => ({
+          id: `trig-${ev.event_id}`,
+          tag: ev.category.toUpperCase(),
+          roundRef: `${round.series_id} · R${round.round_number}`,
+          timestampSec: ev.t_sec,
+          detail: ev.detail,
+          tone: "default" as const,
+          scrubbable: true,
+        })),
+      ],
+    });
   };
 
   const pastEvents = round
@@ -532,6 +632,7 @@ export default function App() {
           onEntryStartChange={setEntryStart}
           onEntryEndChange={setEntryEnd}
           onScrub={handleScrub}
+          onInspectGap={handleInspectGap}
         />
 
         <DeceptionPanel
@@ -547,8 +648,24 @@ export default function App() {
           decayLambda={decayLambda}
           onDecayLambdaChange={setDecayLambda}
           onScrub={handleScrub}
+          onInspectTrigger={handleInspectTrigger}
         />
       </section>
+
+      <BacktestPanel
+        mode={mode}
+        result={backtestResult}
+        loading={backtestLoading}
+        error={backtestError}
+        onRunBacktest={handleRunBacktest}
+        onOpenEvidence={setDrawerEvidence}
+      />
+
+      <EvidenceDrawer
+        evidence={drawerEvidence}
+        onClose={() => setDrawerEvidence(null)}
+        onScrub={handleScrub}
+      />
 
       <footer className="scrubber-bar">
         <div className="scrubber-top">

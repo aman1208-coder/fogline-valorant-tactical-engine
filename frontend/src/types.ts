@@ -184,3 +184,100 @@ export interface DeceptionSimulateResponse {
   max_belief_shift_to_b: number;
   decoy_triggered_rotation: boolean;
 }
+
+export interface SplitSummary {
+  train_series_ids: string[];
+  val_series_ids: string[];
+  test_series_ids: string[];
+  train_rounds: number;
+  val_rounds: number;
+  test_rounds: number;
+}
+
+export interface PositionModelMetrics {
+  name: string;
+  brier_score: number;
+  log_loss: number;
+  top1_coverage: number;
+  top2_coverage: number;
+  top1_hits: number;
+  top2_hits: number;
+  sample_count: number;
+}
+
+export interface CheckAResult {
+  zones: string[];
+  delta_t_range_sec: [number, number];
+  tuned_diffusion_weight: number;
+  sample_count: number;
+  model: PositionModelMetrics;
+  uniform_baseline: PositionModelMetrics;
+  spot_frequency_baseline: PositionModelMetrics;
+}
+
+export interface PreRegisteredDefinitions {
+  fake_definition: string;
+  rotation_definition: string;
+  early_utility_window_sec: number;
+  rotation_delta_t_sec: number;
+  zone_midline_nx: number;
+}
+
+export interface BacktestEvidenceItem {
+  series_id: string;
+  game_id: string;
+  round_number: number;
+  event_time_sec: number;
+  site: SiteId;
+  is_fake: boolean;
+  actual_rotation: boolean;
+  predicted_rotation: boolean;
+  peak_suspicion: number;
+  outcome: "TP" | "FP" | "FN" | "TN";
+  summary: string;
+}
+
+export interface CheckBResult {
+  definitions: PreRegisteredDefinitions;
+  tuned_tau: number;
+  decay_lambda: number;
+  sample_count: number;
+  fake_round_count: number;
+  tp: number;
+  fp: number;
+  fn: number;
+  tn: number;
+  precision: number;
+  recall: number;
+  base_rate: number;
+  evidence: BacktestEvidenceItem[];
+}
+
+export interface BacktestResponse {
+  data_mode: DataMode;
+  is_simulation_test: boolean;
+  disclaimer: string;
+  split: SplitSummary;
+  check_a: CheckAResult;
+  check_b: CheckBResult;
+}
+
+export interface EvidenceRow {
+  id: string;
+  tag: string;
+  roundRef: string;
+  timestampSec?: number;
+  detail: string;
+  tone?: "default" | "crimson" | "emerald" | "amber";
+  scrubbable?: boolean;
+}
+
+export interface EvidenceDrawerState {
+  title: string;
+  dataMode: DataMode;
+  isSimulationTest?: boolean;
+  summary: string;
+  sampleCountLabel?: string;
+  note?: string;
+  rows: EvidenceRow[];
+}

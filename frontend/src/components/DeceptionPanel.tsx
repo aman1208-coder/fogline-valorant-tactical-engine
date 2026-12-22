@@ -1,4 +1,4 @@
-import type { DeceptionSimulateResponse } from "../types";
+import type { DeceptionSimulateResponse, RotationTrigger } from "../types";
 
 interface DeceptionPanelProps {
   simulation: DeceptionSimulateResponse | null;
@@ -13,6 +13,7 @@ interface DeceptionPanelProps {
   decayLambda: number;
   onDecayLambdaChange: (val: number) => void;
   onScrub: (t: number) => void;
+  onInspectTrigger?: (trigger: RotationTrigger) => void;
 }
 
 const CHART_W = 540;
@@ -35,6 +36,7 @@ export default function DeceptionPanel({
   decayLambda,
   onDecayLambdaChange,
   onScrub,
+  onInspectTrigger,
 }: DeceptionPanelProps) {
   const plotW = CHART_W - PAD_L - PAD_R;
   const plotH = CHART_H - PAD_T - PAD_B;
@@ -275,7 +277,15 @@ export default function DeceptionPanel({
             const y = sy(tr.suspicion_value);
             const color = tr.site === "A" ? "#f43f5e" : "#22d3ee";
             return (
-              <g key={`${tr.site}-${tr.t_sec}-${i}`}>
+              <g
+                key={`${tr.site}-${tr.t_sec}-${i}`}
+                style={{ cursor: "pointer" }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onScrub(tr.t_sec);
+                  onInspectTrigger?.(tr);
+                }}
+              >
                 <polygon
                   points={`${x},${y - 7} ${x + 6},${y} ${x},${y + 7} ${x - 6},${y}`}
                   fill={color}
@@ -368,7 +378,10 @@ export default function DeceptionPanel({
               key={`${tr.site}-${tr.t_sec}-${i}`}
               type="button"
               className="trigger-chip"
-              onClick={() => onScrub(tr.t_sec)}
+              onClick={() => {
+                onScrub(tr.t_sec);
+                onInspectTrigger?.(tr);
+              }}
             >
               Rotation Triggered → {tr.site} @ {tr.t_sec.toFixed(1)}s (S_{tr.site}=
               {tr.suspicion_value.toFixed(2)} &gt; {tr.threshold_tau.toFixed(2)})

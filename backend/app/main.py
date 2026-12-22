@@ -3,8 +3,10 @@ from __future__ import annotations
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.backtest import run_local_grid_backtest, run_synthetic_backtest
 from app.grid_parser import build_synthetic_round, parse_real_round
 from app.schemas import (
+    BacktestResponse,
     DataMode,
     DeceptionSimulateRequest,
     DeceptionSimulateResponse,
@@ -73,3 +75,18 @@ def timeline_evaluate(req: TimelineEvaluateRequest) -> TimelineEvaluateResponse:
 @app.post("/api/deception/simulate", response_model=DeceptionSimulateResponse)
 def deception_simulate(req: DeceptionSimulateRequest) -> DeceptionSimulateResponse:
     return simulate_deception(req)
+
+
+@app.get("/api/backtest/run", response_model=BacktestResponse)
+def backtest_run(
+    mode: DataMode = Query(default="synthetic"),
+    max_series: int = Query(default=15, ge=3, le=50),
+) -> BacktestResponse:
+    if mode == "synthetic":
+        return run_synthetic_backtest(num_series=max_series)
+    try:
+        return run_local_grid_backtest(max_series=max_series)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc

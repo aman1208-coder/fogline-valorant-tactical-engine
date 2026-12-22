@@ -1,5 +1,5 @@
 import type { MouseEvent } from "react";
-import type { TimelineEvaluateResponse } from "../types";
+import type { GapWindow, TimelineEvaluateResponse } from "../types";
 
 interface GapTimelineProps {
   timeline: TimelineEvaluateResponse | null;
@@ -10,6 +10,7 @@ interface GapTimelineProps {
   onEntryStartChange: (val: number) => void;
   onEntryEndChange: (val: number) => void;
   onScrub: (time: number) => void;
+  onInspectGap?: (gap: GapWindow) => void;
 }
 
 const AXIS_TICKS = [0, 5, 10, 15, 20, 25, 30, 35];
@@ -23,6 +24,7 @@ export default function GapTimeline({
   onEntryStartChange,
   onEntryEndChange,
   onScrub,
+  onInspectGap,
 }: GapTimelineProps) {
   const pct = (t: number) => `${Math.max(0, Math.min(100, (t / durationSec) * 100))}%`;
 
@@ -161,6 +163,11 @@ export default function GapTimeline({
                   width: pct(gap.duration_sec),
                 }}
                 title={`Exposed gap ${gap.start_sec.toFixed(1)}s–${gap.end_sec.toFixed(1)}s: ${gap.reason}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onScrub(gap.start_sec);
+                  onInspectGap?.(gap);
+                }}
               />
             ))}
             <div className="playhead" style={{ left: pct(currentTime) }} />
@@ -226,7 +233,10 @@ export default function GapTimeline({
               key={`${gap.start_sec}-${gap.end_sec}-${i}`}
               type="button"
               className="gap-callout"
-              onClick={() => onScrub(gap.start_sec)}
+              onClick={() => {
+                onScrub(gap.start_sec);
+                onInspectGap?.(gap);
+              }}
             >
               <span className="mono text-crimson">
                 {gap.start_sec.toFixed(1)}s–{gap.end_sec.toFixed(1)}s ({gap.duration_sec.toFixed(1)}s)
