@@ -1,0 +1,26 @@
+# Official GRID hackathon data — never commit
+stl-hackathon-2026-grid-starter/
+*.zst
+*.jsonl
+*.parquet
+*.sqlite
+*.duckdb
+.cache/
+meta/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Node / Frontend
+node_modules/
+dist/
+.env
+.env.local
+
+# OS / Local IDE state
+.DS_Store
+Thumbs.db
